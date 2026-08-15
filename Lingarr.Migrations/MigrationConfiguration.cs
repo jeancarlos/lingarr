@@ -57,6 +57,8 @@ public static class MigrationConfiguration
     /// <param name="serviceProvider">The service provider containing the migration runner.</param>
     public static void RunMigrations(IServiceProvider serviceProvider)
     {
+        RepairLegacyLocalAiHeadersVersion();
+
         using var scope = serviceProvider.CreateScope();
         var runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
 
@@ -109,6 +111,29 @@ public static class MigrationConfiguration
         {
             Console.WriteLine($"Warning: Could not check for existing database: {ex.Message}");
         }
+    }
+
+    private static void RepairLegacyLocalAiHeadersVersion()
+    {
+        if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_dbConnection))
+            return;
+
+        using var connection = CreateConnection(_dbConnection, _connectionString);
+        connection.Open();
+        if (!TableExists(connection, _dbConnection, VersionTableName) ||
+            !TableExists(connection, _dbConnection, "settings"))
+            return;
+
+        // The old fork used upstream's version 24 for a different seed. Only repair that marker.
+        var quote = _dbConnection.ToLowerInvariant() == "mysql" ? "`" : "\"";
+        using var command = connection.CreateCommand();
+        var legacy = $"{quote}version{quote} = 24 AND {quote}description{quote} = 'M0024_SeedLocalAiHeaders'";
+        command.CommandText = $"DELETE FROM {quote}version_info{quote} WHERE {legacy} " +
+            $"AND NOT EXISTS (SELECT 1 FROM {quote}settings{quote} WHERE {quote}key{quote} = 'first_target_only')";
+        command.ExecuteNonQuery();
+        command.CommandText = $"UPDATE {quote}version_info{quote} " +
+            $"SET {quote}description{quote} = 'M0024_SeedFirstTargetOnly' WHERE {legacy}";
+        command.ExecuteNonQuery();
     }
 
     private static void DropEfCoreMigrationsHistory(DbConnection connection, string dbConnection)

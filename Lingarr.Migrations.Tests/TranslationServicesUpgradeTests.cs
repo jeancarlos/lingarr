@@ -26,6 +26,62 @@ public class TranslationServicesUpgradeTests : IDisposable
     }
 
     [Fact]
+    public async Task Sqlite_MovesLegacyLocalAiHeadersIntoTheInstance()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var connectionString = CreateSqliteDatabase();
+        Migrate(connectionString, "sqlite", 23, null);
+        await using (var connection = new SqliteConnection(connectionString))
+        {
+            await connection.OpenAsync(token);
+            await Execute(connection, "UPDATE settings SET value = '[\"localai\"]' WHERE key = 'service_type'");
+            await Execute(connection, "INSERT INTO settings (key, value) VALUES ('local_ai_headers', 'x-9router-token-saver: off')");
+        }
+
+        Migrate(connectionString, "sqlite", null, null);
+        await using (var connection = new SqliteConnection(connectionString))
+        {
+            await connection.OpenAsync(token);
+            Assert.Equal(["localai|local_ai_headers|x-9router-token-saver: off"],
+                await ReadRows(connection,
+                    "SELECT service.provider, setting.key, setting.value FROM translation_service_settings setting " +
+                    "JOIN translation_services service ON service.id = setting.translation_service_id " +
+                    "WHERE setting.key = 'local_ai_headers'"));
+            Assert.Empty(await ReadRows(connection, "SELECT key FROM settings WHERE key = 'local_ai_headers'"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sqlite_StartupRepairsOnlyTheLegacyForkVersion24(bool seedAlreadyExists)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var connectionString = CreateSqliteDatabase();
+        Migrate(connectionString, "sqlite", 23, null);
+        await using (var connection = new SqliteConnection(connectionString))
+        {
+            await connection.OpenAsync(token);
+            await Execute(connection, "INSERT INTO version_info (version, description) VALUES (24, 'M0024_SeedLocalAiHeaders')");
+            if (seedAlreadyExists)
+                await Execute(connection, "INSERT INTO settings (key, value) VALUES ('first_target_only', 'true')");
+        }
+
+        var services = new ServiceCollection();
+        services.AddFluentMigrator(connectionString, "sqlite");
+        using var provider = services.BuildServiceProvider();
+        MigrationConfiguration.RunMigrations(provider);
+        MigrationConfiguration.RunMigrations(provider);
+
+        await using var upgraded = new SqliteConnection(connectionString);
+        await upgraded.OpenAsync(token);
+        Assert.Equal([seedAlreadyExists ? "true" : "false"],
+            await ReadRows(upgraded, "SELECT value FROM settings WHERE key = 'first_target_only'"));
+        Assert.Equal(["M0024_SeedFirstTargetOnly"],
+            await ReadRows(upgraded, "SELECT description FROM version_info WHERE version = 24"));
+    }
+
+    [Fact]
     public async Task MySql_MovesTheCascadeIntoTranslationServices()
     {
         var token = TestContext.Current.CancellationToken;

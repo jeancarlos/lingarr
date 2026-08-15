@@ -44,6 +44,7 @@ public class M0026_AddTranslationServices : Migration
         ("localai", "local_ai_chat_request_template", ""),
         ("localai", "local_ai_generate_request_template", ""),
         ("localai", "local_ai_structured_output", "true"),
+        ("localai", "local_ai_headers", ""),
         ("deepl", "deepl_api_key", ""),
         ("gemini", "gemini_model", ""),
         ("gemini", "gemini_api_key", ""),

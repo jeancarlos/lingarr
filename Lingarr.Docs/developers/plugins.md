@@ -68,6 +68,7 @@ Do not use these plugin identifiers (they are used by built-in providers):
 - Settings defined in your manifest are stored per service instance. Lingarr no longer adds plugin setting rows to the global settings table at start. A new instance gets the `Default` of each non-secret manifest field, secrets get no default.
 - PluginSettingType.Secret fields are encrypted.
 - PluginSettingType.Toggle fields show an on/off switch and store `true` or `false`.
+- PluginSettingType.KeyValueList fields render as a list of Name/Value rows and are stored as one `Name: Value` pair per line.
 - To read settings, inject `Lingarr.Contracts.Settings.ISettingsAccess` in your constructor.
 - Plugins can only read settings, they cannot write them.
 
