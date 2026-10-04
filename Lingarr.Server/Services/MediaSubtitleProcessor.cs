@@ -8,6 +8,7 @@ using Lingarr.Core.Enum;
 using Lingarr.Core.Interfaces;
 using Lingarr.Server.Interfaces.Services;
 using Lingarr.Server.Interfaces.Services.Subtitle;
+using Lingarr.Server.Interfaces.Services.Integration;
 using Lingarr.Server.Models;
 using Lingarr.Server.Models.FileSystem;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +26,7 @@ public class MediaSubtitleProcessor : IMediaSubtitleProcessor
     private readonly ISettingService _settingService;
     private readonly ISubtitleExtractionService _subtitleExtractionService;
     private readonly LingarrDbContext _dbContext;
+    private readonly IBazarrService _bazarrService;
     private string _hash = string.Empty;
     private IMedia _media = null!;
     private MediaType _mediaType;
@@ -35,13 +37,15 @@ public class MediaSubtitleProcessor : IMediaSubtitleProcessor
         ISettingService settingService,
         ISubtitleService subtitleService,
         ISubtitleExtractionService subtitleExtractionService,
-        LingarrDbContext dbContext)
+        LingarrDbContext dbContext,
+        IBazarrService bazarrService)
     {
         _translationRequestService = translationRequestService;
         _settingService = settingService;
         _subtitleService = subtitleService;
         _subtitleExtractionService = subtitleExtractionService;
         _dbContext = dbContext;
+        _bazarrService = bazarrService;
         _logger = logger;
     }
 
@@ -248,6 +252,18 @@ public class MediaSubtitleProcessor : IMediaSubtitleProcessor
             return false;
         }
 
+        var arrIds = await GetArrIds();
+        if (arrIds == null)
+        {
+            return false;
+        }
+
+        var (arrId, seriesId) = arrIds.Value;
+        if (!await _bazarrService.ReadyToTranslate(_mediaType, arrId, seriesId, languagesToTranslate))
+        {
+            return false;
+        }
+
         foreach (var targetLanguage in languagesToTranslate)
         {
             await _translationRequestService.CreateRequest(new TranslateAbleSubtitle
@@ -268,6 +284,24 @@ public class MediaSubtitleProcessor : IMediaSubtitleProcessor
 
         await UpdateHash();
         return true;
+    }
+
+    private async Task<(int ArrId, int? SeriesId)?> GetArrIds()
+    {
+        if (_mediaType == MediaType.Movie)
+        {
+            var radarrIds = await _dbContext.Movies
+                .Where(movie => movie.Id == _media.Id)
+                .Select(movie => movie.RadarrId)
+                .ToListAsync();
+            return radarrIds.Count == 0 ? null : (radarrIds[0], null);
+        }
+
+        var episode = await _dbContext.Episodes
+            .Where(e => e.Id == _media.Id)
+            .Select(e => new { e.SonarrId, SeriesId = (int?)e.Season.Show.SonarrId })
+            .FirstOrDefaultAsync();
+        return episode == null ? null : (episode.SonarrId, episode.SeriesId);
     }
 
     /// <summary>
