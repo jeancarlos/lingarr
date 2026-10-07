@@ -1,6 +1,7 @@
-﻿using Hangfire;
+using Hangfire;
 using Lingarr.Contracts.Exceptions;
 using Lingarr.Contracts.Translation;
+using Lingarr.Server.Exceptions;
 using Lingarr.Core.Configuration;
 using Lingarr.Core.Data;
 using Lingarr.Core.Entities;
@@ -10,6 +11,8 @@ using Lingarr.Server.Interfaces.Services;
 using Lingarr.Server.Interfaces.Services.Translation;
 using Lingarr.Server.Models.FileSystem;
 using Lingarr.Server.Services;
+using Lingarr.Server.Services.Subtitle;
+using Lingarr.Server.Services.Translation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Extensions;
 using SubtitleValidationOptions = Lingarr.Server.Models.SubtitleValidationOptions;
@@ -110,7 +113,8 @@ public class TranslationJob
                 SettingKeys.Translation.MaxBatchSize,
                 SettingKeys.Translation.RemoveLanguageTag,
                 SettingKeys.Translation.UseSubtitleTagging,
-                SettingKeys.Translation.SubtitleTag
+                SettingKeys.Translation.SubtitleTag,
+                SettingKeys.Translation.MaxSubtitleCues
             ]);
             var instances = await _translationServiceInstanceService.GetInstances();
             var stripSubtitleFormatting = settings[SettingKeys.Translation.StripSubtitleFormatting] == "true";
@@ -171,7 +175,7 @@ public class TranslationJob
                 if (!_subtitleService.ValidateSubtitle(request.SubtitleToTranslate, validationOptions))
                 {
                     _logger.LogWarning("Subtitle is not valid according to configured preferences.");
-                    throw new TaskCanceledException("Subtitle is not valid according to configured preferences.");
+                    throw new SubtitleRejectedException("Subtitle is not valid according to configured preferences.");
                 }
             }
 
@@ -185,6 +189,13 @@ public class TranslationJob
             var translationService = services[0].Service;
             var translator = new SubtitleTranslationService(services, _logger, _progressService, useTranslatedContext);
             var subtitles = await _subtitleService.ReadSubtitles(request.SubtitleToTranslate);
+            var cueCount = subtitles.Count;
+            subtitles = SubtitleCueCollapser.Prepare(subtitles, settings);
+            if (subtitles.Count < cueCount)
+            {
+                _logger.LogInformation("Collapsed {Before} repeated cues to {After} for request {RequestId}.",
+                    cueCount, subtitles.Count, request.Id);
+            }
 
             // subtitle already carries a translation from an earlier prior run.
             // Group by Position and keep the most recent row in case the same position was used more than once.
@@ -286,9 +297,9 @@ public class TranslationJob
             await WriteSubtitles(request, translatedSubtitles, stripSubtitleFormatting, subtitleTag, removeLanguageTag);
             await HandleCompletion(jobName, request, cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
-            await HandleCancellation(jobName, translationRequest);
+            await HandleCancellation(jobName, translationRequest, ex as SubtitleRejectedException);
         }
         catch (Exception ex)
         {
@@ -344,7 +355,7 @@ public class TranslationJob
         await _scheduleService.UpdateJobState(jobName, JobStatus.Succeeded.GetDisplayName());
     }
 
-    private async Task HandleCancellation(string jobName, TranslationRequest request)
+    private async Task HandleCancellation(string jobName, TranslationRequest request, SubtitleRejectedException? rejected = null)
     {
         _logger.LogInformation("Translation cancelled for subtitle: |Orange|{subtitlePath}|/Orange|",
             request.SubtitleToTranslate);
@@ -356,11 +367,14 @@ public class TranslationJob
         {
             translationRequest.CompletedAt = DateTimeOffset.UtcNow;
             translationRequest.Status = TranslationStatus.Cancelled;
-            translationRequest.ErrorMessage = "Translation was cancelled";
+            translationRequest.ErrorMessage = rejected?.Message ?? "Translation was cancelled";
             await _dbContext.SaveChangesAsync();
-            await _eventService.LogEvent(translationRequest.Id, TranslationStatus.Cancelled, "Translation was cancelled");
+            await _eventService.LogEvent(translationRequest.Id, TranslationStatus.Cancelled, translationRequest.ErrorMessage);
 
-            await _translationRequestService.ClearMediaHash(translationRequest);
+            if (rejected is null)
+            {
+                await _translationRequestService.ClearMediaHash(translationRequest);
+            }
             await _translationRequestService.UpdateActiveCount();
             await _progressService.Emit(translationRequest, 0);
             await _scheduleService.UpdateJobState(jobName, JobStatus.Cancelled.GetDisplayName());
