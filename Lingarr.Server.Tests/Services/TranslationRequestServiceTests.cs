@@ -59,7 +59,7 @@ public class TranslationRequestServiceTests
             dbContext,
             backgroundJobClientMock.Object,
             new Mock<IHubContext<TranslationRequestsHub>> { DefaultValue = DefaultValue.Mock }.Object,
-            Mock.Of<ITranslationServiceFactory>(),
+            Mock.Of<ITranslationServiceFactory>(), Mock.Of<ITranslationServiceInstanceService>(),
             Mock.Of<IProgressService>(),
             Mock.Of<IStatisticsService>(),
             Mock.Of<IMediaService>(),
@@ -86,5 +86,32 @@ public class TranslationRequestServiceTests
         eventServiceMock.Verify(
             eventService => eventService.LogEvent(request.Id, TranslationStatus.Pending, It.IsAny<string?>()),
             Times.Once);
+    }
+    [Fact]
+    public async Task FailTranslationRequest_RecordsCompletionTimeForFailureBackoff()
+    {
+        var options = new DbContextOptionsBuilder<LingarrDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var db = new LingarrDbContext(options);
+        var request = new TranslationRequest
+        {
+            Title = "test", SourceLanguage = "en", TargetLanguage = "pt-BR",
+            MediaType = MediaType.Movie, Status = TranslationStatus.InProgress
+        };
+        db.TranslationRequests.Add(request);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var service = new TranslationRequestService(
+            db, Mock.Of<IBackgroundJobClient>(),
+            new Mock<IHubContext<TranslationRequestsHub>> { DefaultValue = DefaultValue.Mock }.Object,
+            Mock.Of<ITranslationServiceFactory>(), Mock.Of<ITranslationServiceInstanceService>(), Mock.Of<IProgressService>(), Mock.Of<IStatisticsService>(),
+            Mock.Of<IMediaService>(), Mock.Of<ISettingService>(), Mock.Of<ISubtitleService>(),
+            Mock.Of<ITranslationRequestEventService>(), NullLogger<TranslationRequestService>.Instance);
+        var before = DateTimeOffset.UtcNow;
+
+        await service.FailTranslationRequest(request, new InvalidOperationException("test failure"));
+
+        Assert.NotNull(request.CompletedAt);
+        Assert.InRange(request.CompletedAt.Value, before, DateTimeOffset.UtcNow);
+        Assert.Equal(TranslationStatus.Failed, request.Status);
     }
 }

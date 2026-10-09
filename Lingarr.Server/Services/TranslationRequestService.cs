@@ -659,6 +659,7 @@ public class TranslationRequestService : ITranslationRequestService
         var request = await UpdateTranslationRequest(translationRequest, TranslationStatus.Failed, jobId);
         request.ErrorMessage = exception.Message;
         request.StackTrace = exception.ToString();
+        request.CompletedAt = DateTimeOffset.UtcNow;
         await _dbContext.SaveChangesAsync();
         await _eventService.LogEvent(request.Id, TranslationStatus.Failed, exception.Message);
 
