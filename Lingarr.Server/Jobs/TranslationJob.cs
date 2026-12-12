@@ -270,6 +270,8 @@ public class TranslationJob
                 );
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (settings[SettingKeys.Translation.FixOverlappingSubtitles] == "true")
             {
                 translatedSubtitles = _subtitleService.FixOverlappingSubtitles(translatedSubtitles);
