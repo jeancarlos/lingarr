@@ -7,6 +7,7 @@
         <PackageVersion Include="BCrypt.Net-Next" Version="4.2.0" />
         <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
         <!-- .NET -->
+        <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
         <PackageVersion Include="Microsoft.AspNetCore.SpaProxy" Version="10.0.14" />
         <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
         <PackageVersion Include="Microsoft.AspNetCore.SpaServices.Extensions" Version="10.0.14" />

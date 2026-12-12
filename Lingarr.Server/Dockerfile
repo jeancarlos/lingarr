@@ -12,7 +12,7 @@ RUN npm ci
 RUN npm run build
 
 # Step 2: Prepare the base image for the server
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16 AS base
 ARG TARGETARCH
 WORKDIR /app
 
