@@ -33,6 +33,7 @@ public class TranslationJob
     private readonly ITranslationRequestService _translationRequestService;
     private readonly ITranslationRequestEventService _eventService;
     private readonly IPromptContextService _promptContextService;
+    private readonly IHostApplicationLifetime _applicationLifetime;
 
     public TranslationJob(
         ILogger<TranslationJob> logger,
@@ -46,7 +47,8 @@ public class TranslationJob
         ITranslationServiceInstanceService translationServiceInstanceService,
         ITranslationRequestService translationRequestService,
         ITranslationRequestEventService eventService,
-        IPromptContextService promptContextService)
+        IPromptContextService promptContextService,
+        IHostApplicationLifetime applicationLifetime)
     {
         _logger = logger;
         _settings = settings;
@@ -60,6 +62,7 @@ public class TranslationJob
         _translationRequestService = translationRequestService;
         _eventService = eventService;
         _promptContextService = promptContextService;
+        _applicationLifetime = applicationLifetime;
     }
 
     [AutomaticRetry(Attempts = 0)]
@@ -301,6 +304,11 @@ public class TranslationJob
 
             await WriteSubtitles(request, translatedSubtitles, stripSubtitleFormatting, subtitleTag, removeLanguageTag);
             await HandleCompletion(jobName, request, cancellationToken);
+        }
+        catch (OperationCanceledException ex) when (
+            ex is not SubtitleRejectedException && _applicationLifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            _logger.LogInformation("Retaining translation request {RequestId} for startup recovery", translationRequest.Id);
         }
         catch (OperationCanceledException ex)
         {
