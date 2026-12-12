@@ -51,6 +51,62 @@ public class TranslationServicesUpgradeTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Sqlite_InactiveLocalAiHeadersAreNotDiscarded()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var connectionString = CreateSqliteDatabase();
+        Migrate(connectionString, "sqlite", 23, null);
+        await using (var connection = new SqliteConnection(connectionString))
+        {
+            await connection.OpenAsync(token);
+            await Execute(connection, "UPDATE settings SET value = '[\"openai\"]' WHERE key = 'service_type'");
+            await Execute(connection, "INSERT INTO settings (key, value) VALUES ('local_ai_headers', 'X-Keep: value')");
+        }
+
+        Migrate(connectionString, "sqlite", null, null);
+        await using var upgraded = new SqliteConnection(connectionString);
+        await upgraded.OpenAsync(token);
+        Assert.Equal(["X-Keep: value"],
+            await ReadRows(upgraded, "SELECT value FROM settings WHERE key = 'local_ai_headers'"));
+    }
+
+    [Fact]
+    public async Task Sqlite_StartupUsesItsOwnServiceProviderConnection()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var connections = new[] { CreateSqliteDatabase(), CreateSqliteDatabase() };
+        foreach (var connectionString in connections)
+        {
+            Migrate(connectionString, "sqlite", 23, null);
+            await using var connection = new SqliteConnection(connectionString);
+            await connection.OpenAsync(token);
+            await Execute(connection, "INSERT INTO version_info (version, description) VALUES (24, 'M0024_SeedLocalAiHeaders')");
+        }
+        var servicesA = new ServiceCollection();
+        servicesA.AddFluentMigrator(connections[0], "sqlite");
+        using var providerA = servicesA.BuildServiceProvider();
+        var servicesB = new ServiceCollection();
+        servicesB.AddFluentMigrator(connections[1], "sqlite");
+        using var providerB = servicesB.BuildServiceProvider();
+
+        MigrationConfiguration.RunMigrations(providerA);
+        await using (var untouched = new SqliteConnection(connections[1]))
+        {
+            await untouched.OpenAsync(token);
+            Assert.Equal(["M0024_SeedLocalAiHeaders"],
+                await ReadRows(untouched, "SELECT description FROM version_info WHERE version = 24"));
+        }
+        MigrationConfiguration.RunMigrations(providerB);
+        foreach (var connectionString in connections)
+        {
+            await using var upgraded = new SqliteConnection(connectionString);
+            await upgraded.OpenAsync(token);
+            Assert.Equal(["false"], await ReadRows(upgraded,
+                "SELECT value FROM settings WHERE key = 'first_target_only'"));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

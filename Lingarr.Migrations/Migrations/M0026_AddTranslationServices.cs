@@ -194,10 +194,19 @@ public class M0026_AddTranslationServices : Migration
 
         foreach (var providerSetting in ProviderSettings)
         {
-            DeleteSetting(connection, transaction, quote, providerSetting.Key);
+            if (providerSetting.Key != "local_ai_headers")
+                DeleteSetting(connection, transaction, quote, providerSetting.Key);
         }
 
-        ExecuteNonQuery(connection, transaction, "DELETE FROM settings WHERE provider IS NOT NULL");
+        // Keep inactive LocalAI headers unless their value was safely copied into an instance.
+        ExecuteNonQuery(connection, transaction,
+            "DELETE FROM settings WHERE " + Quote("key", quote) + " = 'local_ai_headers' AND EXISTS (" +
+            "SELECT 1 FROM translation_service_settings copied JOIN translation_services service " +
+            "ON service.id = copied.translation_service_id WHERE service.provider = 'localai' AND copied." +
+            Quote("key", quote) + " = 'local_ai_headers' AND copied." + Quote("value", quote) +
+            " = settings." + Quote("value", quote) + ")");
+        ExecuteNonQuery(connection, transaction,
+            "DELETE FROM settings WHERE provider IS NOT NULL AND " + Quote("key", quote) + " <> 'local_ai_headers'");
     }
 
     private static void RestoreSettingsFromTranslationServices(

@@ -8,8 +8,7 @@ public static class MigrationConfiguration
 {
     private const string VersionTableName = "version_info";
     private static readonly long[] InitialMigrationVersions = [1, 2];
-    private static string? _connectionString;
-    private static string? _dbConnection;
+    private sealed record MigrationConnection(string ConnectionString, string Provider);
 
     /// <summary>
     /// Configures FluentMigrator services for the specified database provider.
@@ -22,8 +21,7 @@ public static class MigrationConfiguration
         string connectionString,
         string dbConnection)
     {
-        _connectionString = connectionString;
-        _dbConnection = dbConnection;
+        services.AddSingleton(new MigrationConnection(connectionString, dbConnection));
 
         services.AddFluentMigratorCore()
             .ConfigureRunner(migrationRunnerBuilder =>
@@ -57,13 +55,14 @@ public static class MigrationConfiguration
     /// <param name="serviceProvider">The service provider containing the migration runner.</param>
     public static void RunMigrations(IServiceProvider serviceProvider)
     {
-        RepairLegacyLocalAiHeadersVersion();
+        var database = serviceProvider.GetRequiredService<MigrationConnection>();
+        RepairLegacyLocalAiHeadersVersion(database);
 
         using var scope = serviceProvider.CreateScope();
         var runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
 
         // Check if this is an existing database and handle transition
-        HandleDatabaseTransition();
+        HandleDatabaseTransition(database);
 
         // Run any pending migrations
         runner.MigrateUp();
@@ -72,40 +71,40 @@ public static class MigrationConfiguration
     /// <summary>
     /// Handles the transition from EF Core migrations by marking initial migrations as applied.
     /// </summary>
-    private static void HandleDatabaseTransition()
+    private static void HandleDatabaseTransition(MigrationConnection database)
     {
-        if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_dbConnection))
+        if (string.IsNullOrEmpty(database.ConnectionString) || string.IsNullOrEmpty(database.Provider))
         {
             return;
         }
 
         try
         {
-            using var connection = CreateConnection(_dbConnection, _connectionString);
+            using var connection = CreateConnection(database.Provider, database.ConnectionString);
             connection.Open();
 
-            if (!TableExists(connection, _dbConnection, "settings"))
+            if (!TableExists(connection, database.Provider, "settings"))
             {
                 return;
             }
-            if (TableExists(connection, _dbConnection, VersionTableName))
+            if (TableExists(connection, database.Provider, VersionTableName))
             {
-                if (MigrationRecordExists(connection, _dbConnection, 1))
+                if (MigrationRecordExists(connection, database.Provider, 1))
                 {
                     return;
                 }
             }
             else
             {
-                CreateVersionInfoTable(connection, _dbConnection);
+                CreateVersionInfoTable(connection, database.Provider);
             }
 
             foreach (var version in InitialMigrationVersions)
             {
-                InsertVersionRecord(connection, _dbConnection, version);
+                InsertVersionRecord(connection, database.Provider, version);
             }
 
-            DropEfCoreMigrationsHistory(connection, _dbConnection);
+            DropEfCoreMigrationsHistory(connection, database.Provider);
         }
         catch (Exception ex)
         {
@@ -113,19 +112,19 @@ public static class MigrationConfiguration
         }
     }
 
-    private static void RepairLegacyLocalAiHeadersVersion()
+    private static void RepairLegacyLocalAiHeadersVersion(MigrationConnection database)
     {
-        if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_dbConnection))
+        if (string.IsNullOrEmpty(database.ConnectionString) || string.IsNullOrEmpty(database.Provider))
             return;
 
-        using var connection = CreateConnection(_dbConnection, _connectionString);
+        using var connection = CreateConnection(database.Provider, database.ConnectionString);
         connection.Open();
-        if (!TableExists(connection, _dbConnection, VersionTableName) ||
-            !TableExists(connection, _dbConnection, "settings"))
+        if (!TableExists(connection, database.Provider, VersionTableName) ||
+            !TableExists(connection, database.Provider, "settings"))
             return;
 
         // The old fork used upstream's version 24 for a different seed. Only repair that marker.
-        var quote = _dbConnection.ToLowerInvariant() == "mysql" ? "`" : "\"";
+        var quote = database.Provider.ToLowerInvariant() == "mysql" ? "`" : "\"";
         using var command = connection.CreateCommand();
         var legacy = $"{quote}version{quote} = 24 AND {quote}description{quote} = 'M0024_SeedLocalAiHeaders'";
         command.CommandText = $"DELETE FROM {quote}version_info{quote} WHERE {legacy} " +
